@@ -32,6 +32,10 @@ class PalaceDealer:
             self.pickup_stack.extend(init_standard_deck())
         self.np_random.shuffle(cast(MutableSequence, self.pickup_stack))
 
+    @property
+    def has_active_cards(self) -> bool:
+        return len(self.active_stack) > 0
+
     def clear_active(self):
         self.cleared_stack.extend(self.active_stack)
         self.active_stack = []

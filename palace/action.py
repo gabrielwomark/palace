@@ -27,6 +27,10 @@ class PalaceAction:
     def from_action_id(cls, action_id: int) -> "PalaceAction":
         return cls()
 
+    @property
+    def action_id(self) -> int:
+        return self.action_id_min
+
 
 @dataclass(kw_only=True)
 class SetupAction(PalaceAction):
@@ -41,6 +45,10 @@ class SetupAction(PalaceAction):
         hand_idx = action_id % 6
         faceup_idx = action_id // 6
         return cls(hand_idx=hand_idx, faceup_idx=faceup_idx)
+
+    @property
+    def action_id(self) -> int:
+        return super().action_id + self.faceup_idx * 6 + self.hand_idx
 
 
 @dataclass(kw_only=True)
@@ -58,6 +66,10 @@ class PlayHandAction(PalaceAction):
         rank = RANK[rank_idx]
         count = action_id // 12 + 1
         return PlayHandAction(rank=rank, count=count)
+
+    @property
+    def action_id(self) -> int:
+        return super().action_id + (self.count - 1) * 12 + RANK.index(self.rank)
 
 
 @dataclass(kw_only=True)
@@ -82,6 +94,10 @@ class FaceDownAction(PalaceAction):
     def from_action_id(cls, action_id: int) -> "PalaceAction":
         facedown_idx = cls.zero_action_id(action_id)
         return cls(facedown_idx=facedown_idx)
+
+    @property
+    def action_id(self) -> int:
+        return super().action_id + self.facedown_idx
 
 
 @dataclass(kw_only=True)
@@ -155,6 +171,9 @@ def create_flash_action_class(
         player_id = cls.zero_action_id(action_id)
         return cls(player_id=player_id)
 
+    def to_action_id(self) -> int:
+        return flash_min_id + self.player_id
+
     flash_fields = {
         "player_id": int,
     }
@@ -163,6 +182,7 @@ def create_flash_action_class(
         "action_id_min": flash_min_id,
         "action_id_max": flash_max_id,
         "from_action_id": from_action_id,
+        "action_id": to_action_id,
     }
 
     return make_dataclass(

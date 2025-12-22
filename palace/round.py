@@ -1,12 +1,16 @@
 from dataclasses import dataclass
-from typing import Optional, cast
+from typing import Optional, Type, cast
 from enum import StrEnum
 
 from palace.action import (
+    ActionClasses,
     ActionDecoder,
+    ChanceAction,
     FaceDownAction,
     PalaceAction,
+    PickUpAllAction,
     PlayHandAction,
+    ReflectFlashAction,
     SetupAction,
 )
 from palace.card import Card
@@ -42,6 +46,7 @@ class PalaceRound:
     dealer: PalaceDealer
     num_players: int
     action_decoder: ActionDecoder
+    action_classes: ActionClasses
     current_player: int = 0
     phase: Phase = Phase.SETUP
     flash_state: Optional[FlashState] = None
@@ -125,16 +130,20 @@ class PalaceRound:
             return
 
         # No matter what happens next let's increment the next player
-        if self.dealer.can_play_on_top_card(new_card):
-            # Our blind card worked, we can play it
-            self.dealer.active_stack.append(new_card)
-        else:
+        if not self.dealer.can_play_on_top_card(new_card):
             # Our chance it failed, we must take the new card
             # and pickup the whole stack
             curr_player.hand.append(new_card)
             curr_player.hand.extend(self.dealer.pickup_all_active())
+            self._next_player_in_order()
+            return
 
-        self._next_player_in_order()
+        # Our blind card worked, we can play it
+        self.dealer.active_stack.append(new_card)
+        if self.dealer.should_clear_active_stack:
+            self.dealer.clear_active()
+        else:
+            self._next_player_in_order()
 
     def _handle_play_action(self, players: Players, action: PalaceAction) -> None:
         # Each branch here must determine the next player
@@ -162,7 +171,8 @@ class PalaceRound:
 
                 self._handle_blind_card_play(curr_player, face_down_card)
             case "pick_up_all":
-                pass
+                curr_player.hand.extend(self.dealer.pickup_all_active())
+                self._next_player_in_order()
             case "play_hand":
                 play_hand_action = cast(PlayHandAction, action)
                 rank = play_hand_action.rank
@@ -209,11 +219,119 @@ class PalaceRound:
             case Phase.FLASH:
                 self._handle_flash_response(players, action_data)
 
+    def is_over(self, players: Players):
+        return self.phase != Phase.SETUP and any(p.no_cards_left for p in players)
+
+    def _get_setup_legal_actions(self, player: PalacePlayer) -> list[int]:
+        faceup_idxs = [i for i, c in enumerate(player.face_up) if c is None]
+        hand_idxs = range(len(player.hand))
+        results = []
+        for hand_idx in hand_idxs:
+            for faceup_idx in faceup_idxs:
+                action_id = SetupAction(
+                    hand_idx=hand_idx, faceup_idx=faceup_idx
+                ).action_id
+                results.append(action_id)
+        return results
+
+    def _get_flash_actions(self, player_id) -> list[int]:
+        results = []
+        for other_player_id in range(self.num_players):
+            if other_player_id != player_id:
+                FlashAction = self.action_classes.get_action_class("flash")
+                action_id = FlashAction(other_player_id).action_id
+                results.append(action_id)
+        return results
+
+    def _get_blind_flash_legal_actions(self, player: PalacePlayer) -> list[int]:
+        return self._get_flash_actions(player.player_id)
+
+    def _get_play_legal_actions(self, player: PalacePlayer) -> list[int]:
+        results = []
+        if self.dealer.has_active_cards:
+            action_class = cast(
+                Type[PickUpAllAction],
+                self.action_classes.get_action_class("pick_up_all"),
+            )
+            action = action_class()
+            results.append(action.action_id)
+
+        if player.empty_hand and player.has_no_faceup:
+            for idx in player.remaining_facedown:
+                action_class = cast(
+                    Type[FaceDownAction],
+                    self.action_classes.get_action_class("facedown"),
+                )
+                action = action_class(facedown_idx=idx)
+                results.append(action.action_id)
+            return results
+
+        if self.dealer.can_pickup:
+            action_class = cast(
+                Type[ChanceAction], self.action_classes.get_action_class("chance")
+            )
+            action = action_class()
+            results.append(action.action_id)
+
+        if player.has_a_3:
+            results.extend(self._get_flash_actions(player.player_id))
+
+        action_class = cast(
+            Type[PlayHandAction], self.action_classes.get_action_class("play_hand")
+        )
+        for rank, count in player.rank_count.items():
+            if rank == "3":
+                continue
+
+            example_card = Card("S", rank)
+            if self.dealer.can_play_on_top_card(example_card):
+                for num in range(1, count + 1):
+                    action = action_class(rank=rank, count=num)
+                    results.append(action.action_id)
+
+        return results
+
+    def _get_flash_legal_actions(self, player: PalacePlayer) -> list[int]:
+        results = []
+        if player.has_a_3:
+            action_class = cast(
+                Type[ReflectFlashAction],
+                self.action_classes.get_action_class("reflect"),
+            )
+            action = action_class()
+            results.append(action.action_id)
+
+        if self.dealer.can_pickup:
+            action_class = cast(
+                Type[ChanceAction], self.action_classes.get_action_class("chance")
+            )
+            action = action_class()
+            results.append(action.action_id)
+
+        if self.dealer.has_active_cards:
+            action_class = cast(
+                Type[PickUpAllAction],
+                self.action_classes.get_action_class("pick_up_all"),
+            )
+            action = action_class()
+            results.append(action.action_id)
+
+        return results
+
     def get_legal_actions(self, players: Players, player_id) -> list[int]:
         """
         Gets legal actions for current player based on state
         """
-        return []
+        current_player = players[player_id]
+        match self.phase:
+            case Phase.SETUP:
+                return self._get_setup_legal_actions(current_player)
+            case Phase.BLIND_FLASH:
+                return self._get_blind_flash_legal_actions(current_player)
+            case Phase.PLAY:
+                return self._get_play_legal_actions(current_player)
+            case Phase.FLASH:
+                return self._get_flash_legal_actions(current_player)
 
     def get_state(self, players: Players, player_id: int) -> dict:
         return {}

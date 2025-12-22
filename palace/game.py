@@ -12,9 +12,8 @@ class PalaceGame:
         self.np_random = np.random.RandomState()
         self.num_players = num_players
         self.payoffs = [0 for _ in range(num_players)]
-        self.action_decoder: ActionDecoder = action_decoder(
-            create_action_classes(num_players)
-        )
+        self.action_classes = create_action_classes(num_players)
+        self.action_decoder: ActionDecoder = action_decoder(self.action_classes)
 
     def init_game(self) -> tuple[dict, int]:
         self.dealer = PalaceDealer(self.num_players, self.np_random)

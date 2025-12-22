@@ -43,7 +43,9 @@ class TestActionClasses(unittest.TestCase):
                 expected = case.action_type
                 actual = decode_action_id(case.action_id, ac).action_type
                 case_str = f"{case}"
+                encoded_action_id = decode_action_id(case.action_id, ac).action_id
                 self.assertEqual(actual, expected, case_str)
+                self.assertEqual(encoded_action_id, case.action_id, case_str)
 
     def test_flash_action(self):
         expected_min_action = (
